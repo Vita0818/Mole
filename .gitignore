@@ -1,0 +1,8 @@
+.build/
+.tools/
+dist/
+.DS_Store
+__pycache__/
+.build-engine.log
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/

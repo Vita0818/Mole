@@ -1,0 +1,13 @@
+--- a/cmd/analyze/cache.go
++++ b/cmd/analyze/cache.go
+@@ -299,6 +299,10 @@
+ // 200MB of garbage across a whole-disk scan, all to re-learn that a directory
+ // created moments ago still exists.
+ func getCacheDir() (string, error) {
++	// GUI reads, including root scans, must not create or remove user cache files.
++	if guiCoverageActive() {
++		return "", fmt.Errorf("GUI scans do not use the disk cache")
++	}
+ 	home, err := os.UserHomeDir()
+ 	if err != nil {
+ 		return "", err

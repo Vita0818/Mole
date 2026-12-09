@@ -1,0 +1,217 @@
+--- a/cmd/analyze/cache.go
++++ b/cmd/analyze/cache.go
+@@ -136,6 +136,10 @@
+ }
+ 
+ func loadStoredOverviewSize(path string) (int64, error) {
++	// Old size-only caches cannot prove that all descendants were readable.
++	if guiCoverageActive() {
++		return 0, fmt.Errorf("GUI scan requires current read coverage")
++	}
+ 	if path == "" {
+ 		return 0, fmt.Errorf("empty path")
+ 	}
+@@ -157,6 +161,10 @@
+ }
+ 
+ func storeOverviewSize(path string, size int64) error {
++	// GUI partial results must never be reused as complete CLI cache entries.
++	if guiCoverageActive() {
++		return nil
++	}
+ 	if path == "" || size <= 0 {
+ 		return fmt.Errorf("invalid overview size")
+ 	}
+@@ -583,6 +591,10 @@
+ }
+ 
+ func loadCacheFromDisk(path string) (*cacheEntry, error) {
++	// Old size-only caches cannot prove that all descendants were readable.
++	if guiCoverageActive() {
++		return nil, fmt.Errorf("GUI scan requires current read coverage")
++	}
+ 	entry, err := loadRawCacheFromDisk(path)
+ 	if err != nil {
+ 		return nil, err
+@@ -622,6 +634,10 @@
+ // loadStaleCacheFromDisk loads cache without strict freshness checks.
+ // It is used for fast first paint before triggering a background refresh.
+ func loadStaleCacheFromDisk(path string) (*cacheEntry, error) {
++	// Old size-only caches cannot prove that all descendants were readable.
++	if guiCoverageActive() {
++		return nil, fmt.Errorf("GUI scan requires current read coverage")
++	}
+ 	entry, err := loadRawCacheFromDisk(path)
+ 	if err != nil {
+ 		return nil, err
+@@ -649,6 +665,10 @@
+ }
+ 
+ func saveCacheToDiskWithOptions(publication *scanPublication, path string, result scanResult, needsRefresh bool) error {
++	// GUI partial results must never be reused as complete CLI cache entries.
++	if guiCoverageActive() {
++		return nil
++	}
+ 	if err := publication.ctx.Err(); err != nil {
+ 		return err
+ 	}
+--- a/cmd/analyze/live_scan.go
++++ b/cmd/analyze/live_scan.go
+@@ -137,6 +137,7 @@
+ func readLiveScanInitialEntries(root string, limiter *scanLimiter) ([]dirEntry, []liveScanTarget, int64, int64, []fileEntry, error) {
+ 	children, err := os.ReadDir(root)
+ 	if err != nil {
++		guiReportReadError(root, err)
+ 		return nil, nil, 0, 0, nil, err
+ 	}
+ 	if limiter == nil {
+@@ -164,6 +165,7 @@
+ 			}
+ 			info, err := child.Info()
+ 			if err != nil {
++				guiReportReadError(fullPath, err)
+ 				continue
+ 			}
+ 			size := getActualFileSize(fullPath, info)
+@@ -209,6 +211,7 @@
+ 
+ 		info, err := child.Info()
+ 		if err != nil {
++			guiReportReadError(fullPath, err)
+ 			continue
+ 		}
+ 		size, _ := countableFileSize(info, &limiter.seen)
+--- a/cmd/analyze/scanner.go
++++ b/cmd/analyze/scanner.go
+@@ -231,6 +231,7 @@
+ 	}
+ 	children, err := os.ReadDir(root)
+ 	if err != nil {
++		guiReportReadError(root, err)
+ 		return scanResult{}, err
+ 	}
+ 	if err := ctx.Err(); err != nil {
+@@ -323,6 +324,7 @@
+ 			// Count link size only to avoid double-counting targets.
+ 			info, err := child.Info()
+ 			if err != nil {
++				guiReportReadError(fullPath, err)
+ 				continue
+ 			}
+ 			size := getActualFileSize(fullPath, info)
+@@ -474,6 +476,7 @@
+ 
+ 		info, err := child.Info()
+ 		if err != nil {
++			guiReportReadError(fullPath, err)
+ 			continue
+ 		}
+ 		// Actual disk usage for sparse/cloud files, deduping hardlinks.
+@@ -686,6 +689,7 @@
+ 
+ 		entries, err := os.ReadDir(dirPath)
+ 		if err != nil {
++			guiReportReadError(dirPath, err)
+ 			return
+ 		}
+ 
+@@ -711,6 +715,7 @@
+ 				}
+ 			} else {
+ 				info, err := entry.Info()
++				guiReportReadError(filepath.Join(dirPath, entry.Name()), err)
+ 				if err == nil {
+ 					size := getActualFileSize(filepath.Join(dirPath, entry.Name()), info)
+ 					localBytes += size
+@@ -830,6 +835,7 @@
+ 	}
+ 	children, err := os.ReadDir(root)
+ 	if err != nil {
++		guiReportReadError(root, err)
+ 		return 0
+ 	}
+ 
+@@ -850,6 +856,7 @@
+ 		if child.Type()&fs.ModeSymlink != 0 {
+ 			info, err := child.Info()
+ 			if err != nil {
++				guiReportReadError(fullPath, err)
+ 				continue
+ 			}
+ 			size := getActualFileSize(fullPath, info)
+@@ -914,6 +921,7 @@
+ 
+ 		info, err := child.Info()
+ 		if err != nil {
++			guiReportReadError(fullPath, err)
+ 			continue
+ 		}
+ 
+@@ -967,6 +975,7 @@
+ 	}
+ 
+ 	if _, err := os.Stat(path); err != nil {
++		guiReportReadError(path, err)
+ 		return 0, fmt.Errorf("cannot access path: %v", err)
+ 	}
+ 
+@@ -1021,6 +1030,7 @@
+ 
+ 	runDuSize := func(target string) (int64, error) {
+ 		if _, err := os.Stat(target); err != nil {
++			guiReportReadError(target, err)
+ 			return 0, err
+ 		}
+ 
+@@ -1040,6 +1050,11 @@
+ 		runErr := cmd.Run()
+ 		fields := strings.Fields(stdout.String())
+ 		if runErr != nil {
++			if ctx.Err() != nil {
++				guiReportReadError(target, ctx.Err())
++			} else {
++				guiReportReadError(target, fmt.Errorf("du: %w: %s", runErr, stderr.String()))
++			}
+ 			if ctx.Err() == context.DeadlineExceeded {
+ 				return 0, fmt.Errorf("du timeout after %v", duTimeout)
+ 			}
+@@ -1111,6 +1126,7 @@
+ func overviewIgnoreNamesForPath(path string) []string {
+ 	entries, err := os.ReadDir(path)
+ 	if err != nil {
++		guiReportReadError(path, err)
+ 		return nil
+ 	}
+ 
+@@ -1141,6 +1157,7 @@
+ 
+ 	entries, err := os.ReadDir(path)
+ 	if err != nil {
++		guiReportReadError(path, err)
+ 		return 0, err
+ 	}
+ 
+@@ -1175,6 +1192,7 @@
+ 		if entry.Type()&fs.ModeSymlink != 0 || !entry.IsDir() {
+ 			info, err := entry.Info()
+ 			if err != nil {
++				guiReportReadError(fullPath, err)
+ 				continue
+ 			}
+ 			atomic.AddInt64(&total, getActualFileSize(fullPath, info))
+@@ -1206,6 +1224,7 @@
+ 	var total int64
+ 	err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+ 		if err != nil {
++			guiReportReadError(p, err)
+ 			if os.IsPermission(err) {
+ 				return filepath.SkipDir
+ 			}
+@@ -1220,6 +1239,7 @@
+ 		}
+ 		info, err := d.Info()
+ 		if err != nil {
++			guiReportReadError(p, err)
+ 			return nil
+ 		}
+ 		total += getActualFileSize(p, info)

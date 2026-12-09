@@ -1,0 +1,60 @@
+--- a/lib/uninstall/batch.sh
++++ b/lib/uninstall/batch.sh
+@@ -723,6 +723,9 @@
+         : > "$output_file" || true
+         return "$scan_rc"
+     fi
++    if declare -F gui_prepare_live_metadata > /dev/null 2>&1; then
++        gui_prepare_live_metadata "$output_file" "$deadline_seconds" || true
++    fi
+     return "$scan_rc"
+ }
+ 
+@@ -888,15 +891,31 @@
+         fi
+     fi
+ 
++    # A freshly read, identity-bound nonmatching plist needs no further
++    # per-file parsing or case-fold subprocess. Unknown or changed entries
++    # fall through to the original bounded parser and completeness handling.
++    if declare -F gui_live_bundle_excludes > /dev/null 2>&1 &&
++        gui_live_bundle_excludes "$info" "$bundle_id_lower"; then
++        return 1
++    fi
++
+     local plist_timeout=""
+     local plist_rc=0
+     plist_timeout=$(_mole_timeout_with_deadline \
+         "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || plist_rc=$?
+     local app_bundle=""
+     if [[ $plist_rc -eq 0 ]]; then
+-        app_bundle=$(run_with_timeout "$plist_timeout" plutil \
+-            -extract CFBundleIdentifier raw "$info" \
+-            2> /dev/null) || plist_rc=$?
++        if declare -F gui_live_bundle_id > /dev/null 2>&1; then
++            app_bundle=$(gui_live_bundle_id "$info") || plist_rc=$?
++        else
++            plist_rc=125
++        fi
++        if [[ $plist_rc -eq 125 ]]; then
++            plist_rc=0
++            app_bundle=$(run_with_timeout "$plist_timeout" plutil \
++                -extract CFBundleIdentifier raw "$info" \
++                2> /dev/null) || plist_rc=$?
++        fi
+     fi
+     if [[ $plist_rc -ne 0 || -z "$app_bundle" ]]; then
+         [[ $plist_rc -eq 124 || $plist_rc -ge 128 ]] && return "$plist_rc"
+@@ -1879,7 +1898,11 @@
+         # suppress shared leftovers. Any added, removed, replaced, or modified
+         # sibling invalidates both the name guard and the reviewed plan.
+         original_bundle_id="${original_bundle_id:-$bundle_id}"
+-        if [[ -z "$reason" ]] && mole_is_reverse_dns_bundle_id "$original_bundle_id"; then
++        # The GUI's read-only preview has already checked the live sibling
++        # set during discovery. Only a real mutation needs this second scan;
++        # a CLI dry run retains its existing behavior too.
++        if [[ -z "$reason" ]] && mole_is_reverse_dns_bundle_id "$original_bundle_id" &&
++            { [[ "${MOLE_GUI_READONLY_PREVIEW:-0}" != 1 ]] || ! is_uninstall_dry_run; }; then
+             local preview_live_sibling_fingerprint=""
+             if ! preview_live_sibling_fingerprint=$(
+                 _uninstall_decode_live_sibling_fingerprint \

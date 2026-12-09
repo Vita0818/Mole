@@ -1,0 +1,83 @@
+--- a/lib/core/timeout.sh
++++ b/lib/core/timeout.sh
+@@ -147,6 +147,18 @@
+     # rather than shelling out to bc, which is not guaranteed on macOS.
+     if [[ ! "$duration" =~ ^[0-9]+(\.[0-9]+)?$ ]] || [[ "$duration" =~ ^0+(\.0+)?$ ]]; then
+         "$@"
++        return $?
++    fi
++
++    # GUI jobs use the same owned native supervisor for nested deadlines.
++    # Its owner-exit watch and descendant cleanup cover separate process groups.
++    if [[ "${MOLE_GUI_OWNED_JOBS:-0}" == 1 && -x "${MOLE_GUI_TIMEOUT_LAUNCHER:-}" ]]; then
++        if declare -F "$1" > /dev/null 2>&1; then
++            export -f "$1"
++            "$MOLE_GUI_TIMEOUT_LAUNCHER" --timeout "$duration" /bin/bash --noprofile --norc -c '"$@"' mole-owned-probe "$@"
++        else
++            "$MOLE_GUI_TIMEOUT_LAUNCHER" --timeout "$duration" "$@"
++        fi
+         return $?
+     fi
+ 
+--- a/bin/uninstall.sh
++++ b/bin/uninstall.sh
+@@ -349,6 +349,10 @@
+ 
+ start_uninstall_metadata_refresh() {
+     local refresh_file="$1"
++    if [[ "${MOLE_GUI_OWNED_JOBS:-0}" == 1 && "${MOLE_GUI_APP_METADATA_REFRESH:-0}" != 1 ]]; then
++        rm -f -- "$refresh_file" 2> /dev/null || true # SAFE: exact scanner-created metadata work file
++        return 0
++    fi
+     [[ ! -s "$refresh_file" ]] && {
+         rm -f "$refresh_file" 2> /dev/null || true
+         return 0
+@@ -481,7 +485,12 @@
+         # SIGTTIN (issue #1222). The interactive sudo handoff (#1201) is on
+         # non-background call sites and is unaffected.
+     ) > /dev/null 2>&1 < /dev/null &
+-    disown "$!" 2> /dev/null || true
++    local metadata_worker=$!
++    if [[ "${MOLE_GUI_OWNED_JOBS:-0}" == 1 ]]; then
++        wait "$metadata_worker" || true
++    else
++        disown "$metadata_worker" 2> /dev/null || true
++    fi
+ 
+ }
+ 
+--- a/lib/uninstall/batch.sh
++++ b/lib/uninstall/batch.sh
+@@ -2692,7 +2692,7 @@
+     _batch_render_summary
+ 
+     # Run brew autoremove silently in background to avoid interrupting UX.
+-    if [[ $brew_apps_removed -gt 0 && "${MOLE_DRY_RUN:-0}" != "1" ]]; then
++    if [[ $brew_apps_removed -gt 0 && "${MOLE_DRY_RUN:-0}" != "1" && "${MOLE_GUI_OWNED_JOBS:-0}" != 1 ]]; then
+         # This background job never needs terminal input. Keeping its stdin
+         # attached lets the Perl timeout fallback hand off the controlling tty
+         # and suspend the foreground uninstall prompt with SIGTTIN.
+@@ -2714,7 +2714,12 @@
+                 remove_apps_from_dock "${success_dock_targets[@]}" > /dev/null 2>&1 || true
+                 refresh_launch_services_after_uninstall > /dev/null 2>&1 || true
+             ) > /dev/null 2>&1 < /dev/null &
+-            disown $! 2> /dev/null || true
++            local dock_worker=$!
++            if [[ "${MOLE_GUI_OWNED_JOBS:-0}" == 1 ]]; then
++                wait "$dock_worker" || true
++            else
++                disown "$dock_worker" 2> /dev/null || true
++            fi
+         fi
+     fi
+ 
+--- a/lib/core/sudo.sh
++++ b/lib/core/sudo.sh
+@@ -242,6 +242,7 @@
+ 
+ # Start sudo keepalive
+ _start_sudo_keepalive() {
++    [[ "${MOLE_GUI_OWNED_JOBS:-0}" != 1 ]] || return 0
+     # Start background keepalive process with all outputs redirected
+     # This is critical: command substitution waits for all file descriptors to close
+     (

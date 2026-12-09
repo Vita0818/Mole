@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/tw93/Mole.git",
+  "revision": "2ab192fb59674d12f95b95d46a13b956c50e8b1a",
+  "license": "GPL-3.0",
+  "go": {
+    "version": "1.27.1",
+    "darwin-arm64": "ee215d57e0ec269c60cc9ceca68e6bda321ba9ee5afe24f4b0988703c2d87d12"
+  },
+  "source_sha256": "7a1dbae1e5a4d9b29dba3906445bfe3e1db202d7490f208487abea916a089d90"
+}

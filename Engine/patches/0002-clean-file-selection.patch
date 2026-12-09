@@ -1,0 +1,16 @@
+--- a/bin/clean.sh
++++ b/bin/clean.sh
+@@ -233,6 +233,13 @@
+     local size_known="${4:-true}"
+     local identity
+     identity=$(mole_path_identity "$path")
++
++    # Mole GUI's adapter may capture or execute only an explicitly selected file
++    # candidate at this already guarded boundary. Other dry-run callers stay
++    # read-only; the CLI has no such callback.
++    if declare -f gui_clean_file_candidate > /dev/null 2>&1; then
++        gui_clean_file_candidate "$path" "$size_kb"
++    fi
+ 
+     [[ "$size_kb" =~ ^[0-9]+$ ]] || {
+         size_kb=0

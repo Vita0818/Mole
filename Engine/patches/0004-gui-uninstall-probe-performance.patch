@@ -1,0 +1,36 @@
+--- a/lib/core/timeout.sh
++++ b/lib/core/timeout.sh
+@@ -214,6 +214,11 @@
+                     || $original_pgrp != $my_pgrp;
+             }
+ 
++            # A quick child should wake the polling sleep immediately. Keep
++            # the bounded poll for owner-death/deadline checks and retain the
++            # existing waitpid status decoding and terminal cleanup.
++            $SIG{CHLD} = sub {} if $ENV{MOLE_GUI_FAST_TIMEOUT};
++
+             my $pid = fork();
+             defined $pid or exit 125;
+ 
+--- a/lib/uninstall/brew.sh
++++ b/lib/uninstall/brew.sh
+@@ -40,6 +40,11 @@
+ # executable from PATH. More importantly, timeout/signal statuses remain
+ # distinguishable from a legitimate "not installed" result.
+ _mole_brew_probe() {
++    if [[ "${MOLE_GUI_BREW_DETECTION:-0}" == 1 ]] &&
++        declare -F gui_brew_detection_probe > /dev/null 2>&1; then
++        gui_brew_detection_probe "$@"
++        return $?
++    fi
+     local duration="$1"
+     shift
+ 
+@@ -259,6 +264,7 @@
+ # Prints: cask token to stdout if brew-managed
+ # Returns: 0 if Homebrew-managed, 1 otherwise
+ get_brew_cask_name() {
++    local MOLE_GUI_BREW_DETECTION=1
+     local app_path="$1"
+     [[ -z "$app_path" || ! -e "$app_path" ]] && return 1
+     is_homebrew_available || return 1
